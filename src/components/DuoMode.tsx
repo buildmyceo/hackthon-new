@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Mic, MicOff, Volume2, Send, ArrowLeftRight, Layers
-} from 'lucide-react';
+import { Mic, MicOff, Volume2, ArrowLeftRight, Trash2, HelpCircle, Send } from 'lucide-react';
 import { ChatMessage, INDIAN_LANGUAGES } from '../types';
 import { speakText, stopSpeaking } from '../utils/speech';
 
@@ -12,53 +10,39 @@ interface DuoModeProps {
   onSetError: (err: string | null) => void;
 }
 
-export default function DuoMode({ 
-  autoSpeak, 
-  onSetStatus, 
-  onSetTranslating, 
-  onSetError 
+export default function DuoMode({
+  autoSpeak,
+  onSetStatus,
+  onSetTranslating,
+  onSetError
 }: DuoModeProps) {
-  const [userALanguage, setUserALanguage] = useState<string>('hi-IN');
-  const [userBLanguage, setUserBLanguage] = useState<string>('ta-IN');
-  const [duoMessages, setDuoMessages] = useState<ChatMessage[]>([]);
+  // Live states
+  const [activeMode, setActiveMode] = useState<'single' | 'live'>('live'); // Active toggled is 'live' according to Image 3
   
-  // Input fields
-  const [manualInputUserA, setManualInputUserA] = useState<string>('');
-  const [manualInputUserB, setManualInputUserB] = useState<string>('');
+  // Speakers languages configuration
+  const [userALanguage, setUserALanguage] = useState<string>('en-US'); // Matches English in Image 3
+  const [userBLanguage, setUserBLanguage] = useState<string>('hi-IN'); // Matches Hindi in Image 3
+  
+  const [duoMessages, setDuoMessages] = useState<ChatMessage[]>([]);
+  const [manualInput, setManualInput] = useState<string>('');
 
-  // Speech states
+  // Recording status
   const [isRecognizing, setIsRecognizing] = useState<boolean>(false);
   const [activeMicUser, setActiveMicUser] = useState<'user-a' | 'user-b' | null>(null);
   const [interimTranscript, setInterimTranscript] = useState<string>('');
+  const [latestASpoken, setLatestASpoken] = useState<string>('');
+  const [latestBSpoken, setLatestBSpoken] = useState<string>('');
   const [currentlyPlayingAudio, setCurrentlyPlayingAudio] = useState<string | null>(null);
 
-  // References
   const recognitionRef = useRef<any>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const userALangObj = INDIAN_LANGUAGES.find(l => l.code === userALanguage) || INDIAN_LANGUAGES[0];
   const userBLangObj = INDIAN_LANGUAGES.find(l => l.code === userBLanguage) || INDIAN_LANGUAGES[1];
 
-  // Auto scroll logic
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [duoMessages]);
-
-  // Set default welcome message trigger
-  useEffect(() => {
-    setDuoMessages([
-      {
-        id: 'welcome-1',
-        sender: 'user-a',
-        senderName: `A (${userALangObj.name})`,
-        originalText: userALangObj.greeting,
-        originalLanguage: userALangObj.code,
-        translatedText: `Hello! Welcome as Speaker B. Start discussing. (Translated to ${userBLangObj.name})`,
-        translatedLanguage: userBLangObj.code,
-        timestamp: new Date()
-      }
-    ]);
-  }, [userALanguage, userBLanguage]);
 
   const onStartSpeech = (messageId: string | null) => {
     setCurrentlyPlayingAudio(messageId);
@@ -72,10 +56,17 @@ export default function DuoMode({
     if (!sourceText.trim()) return;
 
     onSetTranslating(true);
-    onSetStatus('Translating dialogue stream...');
+    onSetStatus('Converting live speech...');
 
     const fromLang = speaker === 'user-a' ? userALangObj : userBLangObj;
     const toLang = speaker === 'user-a' ? userBLangObj : userALangObj;
+
+    // Update screen display panel text instantly
+    if (speaker === 'user-a') {
+      setLatestASpoken(sourceText);
+    } else {
+      setLatestBSpoken(sourceText);
+    }
 
     try {
       const response = await fetch('/api/translate', {
@@ -89,13 +80,13 @@ export default function DuoMode({
       });
 
       if (!response.ok) {
-        throw new Error('Translation backend response status failure');
+        throw new Error('Translation failure');
       }
 
       const { translatedText } = await response.json();
 
       const newMsg: ChatMessage = {
-        id: `duo-msg-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+        id: `live-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
         sender: speaker,
         senderName: speaker === 'user-a' ? `A (${fromLang.name})` : `B (${fromLang.name})`,
         originalText: sourceText,
@@ -107,44 +98,25 @@ export default function DuoMode({
 
       setDuoMessages(prev => [...prev, newMsg]);
 
+      // Highlight displays updated for translated response
+      if (speaker === 'user-a') {
+        setLatestBSpoken(translatedText);
+      } else {
+        setLatestASpoken(translatedText);
+      }
+
       if (autoSpeak && translatedText) {
         speakText(translatedText, toLang.code, newMsg.id, onStartSpeech, onEndSpeech);
       }
     } catch (err: any) {
-      console.error('Duo conversion failed:', err);
-      onSetError("Failed to convert native dialog. Double check network or your server API configurations.");
+      console.error(err);
+      onSetError("Translation backend failed. Ensure process.env.GEMINI_API_KEY is configured.");
     } finally {
       onSetTranslating(false);
       onSetStatus('Ready');
     }
   };
 
-  const handleManualSubmitA = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualInputUserA.trim()) return;
-    processDuoTranslation('user-a', manualInputUserA);
-    setManualInputUserA('');
-  };
-
-  const handleManualSubmitB = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualInputUserB.trim()) return;
-    processDuoTranslation('user-b', manualInputUserB);
-    setManualInputUserB('');
-  };
-
-  const handleSwapLanguages = () => {
-    const temp = userALanguage;
-    setUserALanguage(userBLanguage);
-    setUserBLanguage(temp);
-    setDuoMessages([]);
-  };
-
-  const handleQuickTap = (text: string, speaker: 'user-a' | 'user-b') => {
-    processDuoTranslation(speaker, text);
-  };
-
-  // Web Speech API Capture Flow
   const startRecording = (speaker: 'user-a' | 'user-b', langCode: string) => {
     stopSpeaking();
     onSetError(null);
@@ -152,7 +124,7 @@ export default function DuoMode({
 
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      onSetError("Web Speech Recognition is not supported directly in this browser frame. Use Chrome, Safari, or Microsoft Edge or paste input.");
+      onSetError("Speech Recognition is not supported by this browser. Try Chrome or paste sample text.");
       return;
     }
 
@@ -194,11 +166,11 @@ export default function DuoMode({
       rec.onerror = (event: any) => {
         console.error('Speech recognition error:', event.error);
         if (event.error === 'not-allowed') {
-          onSetError("Microphone hardware access blocked. Enable permissions in your address bar or click 'Open in New Tab' to bypass iframe restrictions.");
+          onSetError("Microphone hardware blocked. Enable mic permissions in your address bar.");
         } else if (event.error === 'no-speech') {
-          onSetError("No audio captured. Try talking louder or closer to your microphone hardware.");
+          onSetError("No audio captured. Try talking closer to your microphone.");
         } else {
-          onSetError(`Speech capture error: ${event.error}`);
+          onSetError(`Speech Capture Alert: ${event.error}`);
         }
         setIsRecognizing(false);
         setActiveMicUser(null);
@@ -212,9 +184,9 @@ export default function DuoMode({
 
       recognitionRef.current = rec;
       rec.start();
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      onSetError("Failed to boot speech capture hardware.");
+      onSetError("Microphone configuration failed.");
     }
   };
 
@@ -226,293 +198,427 @@ export default function DuoMode({
     setActiveMicUser(null);
   };
 
+  const handleSwapAll = () => {
+    const temp = userALanguage;
+    setUserALanguage(userBLanguage);
+    setUserBLanguage(temp);
+    
+    const tempSpoken = latestASpoken;
+    setLatestASpoken(latestBSpoken);
+    setLatestBSpoken(tempSpoken);
+    
+    setDuoMessages([]);
+  };
+
+  const handleClearLog = () => {
+    setDuoMessages([]);
+    setLatestASpoken('');
+    setLatestBSpoken('');
+  };
+
+  // Pre-configured phrases injection
+  const handleSampleClick = (speaker: 'user-a' | 'user-b', phrase: string) => {
+    processDuoTranslation(speaker, phrase);
+  };
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-fade-in" id="duo-view-card">
+    <div id="live-page" className="w-full max-w-6xl mx-auto py-4">
       
-      {/* Settings Grid */}
-      <div className="lg:col-span-4 bg-white border border-slate-200/60 p-6 rounded-3xl shadow-xs h-fit space-y-5">
-        <div className="flex items-center gap-2 pb-1">
-          <span className="p-1.5 bg-[#000080]/5 text-[#000080] rounded-lg">
-            <Layers className="w-4 h-4" />
-          </span>
-          <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider">
-            Setup Local Duo Bridge
-          </h3>
-        </div>
+      {/* Page Title Header - MATCHES IMAGE 3 */}
+      <div id="live-title-header" className="text-center mb-6">
+        <h1 id="live-main-title" className="text-4xl font-display font-extrabold text-slate-900 tracking-tight">
+          BharatBridge <span className="text-saffron">Live</span>
+        </h1>
+        <p id="live-desc-subtitle" className="text-base text-slate-500 mt-2 font-medium">
+          Speak naturally. Hear instantly in another language.
+        </p>
 
-        <div className="space-y-4">
-          <div>
-            <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5">
-              Language Speaker A (Left)
-            </label>
-            <select
-              value={userALanguage}
-              onChange={(e) => {
-                setUserALanguage(e.target.value);
-                setDuoMessages([]);
-              }}
-              className="w-full bg-[#F7F4EF]/50 border border-slate-200 text-slate-800 rounded-xl px-3 py-2.5 text-xs font-bold focus:ring-1 focus:ring-[#000080] focus:outline-none"
-            >
-              {INDIAN_LANGUAGES.map(lang => (
-                <option key={`duo-a-${lang.code}`} value={lang.code}>
-                  {lang.flag} &nbsp; {lang.name} ({lang.nativeName})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex justify-center py-0.5">
-            <button
-              onClick={handleSwapLanguages}
-              className="p-2 bg-[#000080]/5 hover:bg-[#000080]/10 text-[#000080] rounded-lg cursor-pointer transition-all"
-              title="Swap Speaker A & B dialects"
-            >
-              <ArrowLeftRight className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div>
-            <label className="block text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5">
-              Language Speaker B (Right)
-            </label>
-            <select
-              value={userBLanguage}
-              onChange={(e) => {
-                setUserBLanguage(e.target.value);
-                setDuoMessages([]);
-              }}
-              className="w-full bg-[#F7F4EF]/50 border border-slate-200 text-slate-800 rounded-xl px-3 py-2.5 text-xs font-bold focus:ring-1 focus:ring-[#000080] focus:outline-none"
-            >
-              {INDIAN_LANGUAGES.map(lang => (
-                <option key={`duo-b-${lang.code}`} value={lang.code}>
-                  {lang.flag} &nbsp; {lang.name} ({lang.nativeName})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="pt-4 border-t border-slate-200/50 space-y-2">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-[#000080]">Tabletop instructions:</span>
-          <p className="text-[11px] text-slate-600 leading-relaxed font-semibold">
-            Place the screen between both speakers. Speaker A taps the <strong>saffron microphone</strong> to speak, and Speaker B taps the <strong>green microphone</strong>. Translation runs with high-fidelity accuracy, outputting active audio & chat log instantly.
-          </p>
+        {/* Custom Pill Toggle Mode Switcher - MATCHES IMAGE 3 */}
+        <div id="live-mode-pills" className="inline-flex bg-slate-100 p-1 rounded-full mt-6 border border-slate-200/50">
+          <button
+            id="pill-single-translation"
+            onClick={() => setActiveMode('single')}
+            className={`px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
+              activeMode === 'single'
+                ? 'bg-saffron text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Single Translation
+          </button>
+          <button
+            id="pill-live-conversation"
+            onClick={() => setActiveMode('live')}
+            className={`px-4 py-2 text-xs font-bold rounded-full transition-all cursor-pointer ${
+              activeMode === 'live'
+                ? 'bg-saffron text-white shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Live Conversation
+          </button>
         </div>
       </div>
 
-      {/* Conversation Area */}
-      <div className="lg:col-span-8 flex flex-col h-[600px] bg-white border border-slate-200/60 rounded-3xl overflow-hidden shadow-xs">
-        
-        {/* Header strip */}
-        <div className="bg-[#000080]/5 border-b border-slate-200/50 px-5 py-4 flex justify-between items-center">
-          <span className="text-xs font-black text-[#000080] uppercase tracking-widest">
-            🗣️ Live bidirectional log
-          </span>
-          <span className="text-xs text-[#138808] font-bold bg-[#138808]/10 px-2.5 py-1 rounded-full uppercase">
-            {userALangObj.name} &larr;&rarr; {userBLangObj.name}
-          </span>
-        </div>
-
-        {/* Scrollable Feed */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#F7F4EF]/25">
-          {duoMessages.map((msg) => {
-            const isA = msg.sender === 'user-a';
-            return (
-              <div
-                key={msg.id}
-                className={`flex flex-col max-w-[80%] ${isA ? 'mr-auto items-start' : 'ml-auto items-end'}`}
+      {/* Main Container */}
+      {activeMode === 'single' ? (
+        /* Single Translation Container Panel */
+        <div id="single-translation-box" className="bg-white rounded-2xl border border-slate-200/70 p-6 shadow-xs max-w-2xl mx-auto">
+          <div className="flex justify-between items-center mb-4">
+            <span className="text-xs font-black text-slate-400 uppercase tracking-widest">Single Voice Capture</span>
+            <div className="flex gap-2">
+              <select
+                id="single-input-lang"
+                value={userALanguage}
+                onChange={(e) => setUserALanguage(e.target.value)}
+                className="bg-slate-50 border border-slate-200 text-slate-800 rounded-lg px-2.5 py-1 text-xs font-bold"
               >
-                <span className="text-[10px] text-gray-400 font-bold uppercase mb-1.5 px-1 tracking-wider">
-                  {isA ? `Speaker A (${userALangObj.name})` : `Speaker B (${userBLangObj.name})`}
-                </span>
-                
-                <div className={`p-4 rounded-2xl border shadow-xs ${
-                  isA 
-                    ? 'bg-white border-slate-200 text-slate-800 rounded-tl-none' 
-                    : 'bg-[#000080] border-[#000080] text-white rounded-tr-none'
-                }`}>
-                  <div className="flex justify-between items-start gap-4 mb-1">
-                    <p className={`text-sm font-bold italic leading-relaxed ${isA ? 'text-slate-800' : 'text-slate-50'}`}>
-                      "{msg.originalText}"
-                    </p>
-                    <button
-                      onClick={() => speakText(msg.originalText, msg.originalLanguage, msg.id, onStartSpeech, onEndSpeech)}
-                      className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                        currentlyPlayingAudio === msg.id 
-                          ? 'bg-red-500 text-white animate-pulse' 
-                          : isA ? 'hover:bg-slate-100 text-slate-400' : 'hover:bg-white/10 text-slate-200'
-                      }`}
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                {INDIAN_LANGUAGES.map(l => (
+                  <option key={`single-a-${l.code}`} value={l.code}>{l.name}</option>
+                ))}
+              </select>
+              <div className="p-1 text-slate-400">&rarr;</div>
+              <select
+                id="single-output-lang"
+                value={userBLanguage}
+                onChange={(e) => setUserBLanguage(e.target.value)}
+                className="bg-slate-50 border border-slate-200 text-slate-800 rounded-lg px-2.5 py-1 text-xs font-bold"
+              >
+                {INDIAN_LANGUAGES.map(l => (
+                  <option key={`single-b-${l.code}`} value={l.code}>{l.name}</option>
+                ))}
+              </select>
+            </div>
+          </div>
 
-                  <div className={`mt-2.5 pt-2.5 border-t text-xs leading-relaxed ${
-                    isA ? 'border-slate-100 text-slate-500 font-medium' : 'border-[#000080]/30 text-slate-200 font-bold'
-                  }`}>
-                    <div className="flex justify-between items-start gap-3">
-                      <p>
-                        <span className="font-extrabold opacity-75 mr-1 uppercase text-[9px] tracking-wider">Converted:</span> 
-                        {msg.translatedText}
-                      </p>
+          <div className="bg-slate-50 rounded-xl p-4 min-h-[120px] mb-4 flex flex-col justify-between border border-slate-100">
+            <p className="text-slate-800 text-sm leading-relaxed whitespace-pre-wrap">
+              {latestASpoken || <span className="text-slate-400 italic">Click the mic, select speech language, and read aloud...</span>}
+            </p>
+            {isRecognizing && activeMicUser === 'user-a' && (
+              <p className="text-xs text-saffron mt-2 font-mono">🎙️ capturing: {interimTranscript}</p>
+            )}
+          </div>
+
+          <div className="flex justify-center items-center gap-4">
+            <button
+              id="single-mic-btn"
+              onClick={() => {
+                if (isRecognizing) stopRecordingHand();
+                else startRecording('user-a', userALangObj.code);
+              }}
+              className={`w-14 h-14 rounded-full flex items-center justify-center transition-all ${
+                isRecognizing ? 'bg-red-500 text-white animate-pulse' : 'bg-saffron text-white hover:scale-105 hover:opacity-95'
+              }`}
+            >
+              <Mic className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        /* Split Landscape Side-by-Side Conversation Container - MATCHES IMAGE 3 */
+        <div id="live-workspace-grid" className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+            
+            {/* COLUMN 1: SPEAKER A */}
+            <div id="speaker-a-card" className="bg-white border border-slate-200/60 rounded-3xl p-6 shadow-xs flex flex-col justify-between min-h-[380px] transition-all relative overflow-hidden">
+              
+              {/* Header inside Speaker A Card */}
+              <div id="speaker-a-header" className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
+                <div id="speaker-a-title-group" className="flex items-center gap-3">
+                  <div id="speaker-a-avatar" className="w-10 h-10 bg-[#1A365D] rounded-full flex items-center justify-center text-white font-black text-sm shadow-xs">
+                    A
+                  </div>
+                  <span id="speaker-a-label" className="font-bold text-slate-800 text-base">Speaker A</span>
+                </div>
+                
+                {/* Language Picker Dropdown */}
+                <select
+                  id="speaker-a-lang"
+                  value={userALanguage}
+                  onChange={(e) => setUserALanguage(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-slate-400 focus:outline-none"
+                >
+                  {INDIAN_LANGUAGES.map(lang => (
+                    <option key={`live-select-a-${lang.code}`} value={lang.code}>
+                      {lang.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Spoken content/status Area inside Card */}
+              <div id="speaker-a-content-box" className="flex-1 flex flex-col justify-center py-6 text-center">
+                {isRecognizing && activeMicUser === 'user-a' ? (
+                  <div className="space-y-2">
+                    <p className="text-saffron font-bold text-xl animate-pulse">Speak now...</p>
+                    <p className="text-slate-500 font-mono text-sm max-w-sm mx-auto italic">
+                      "{interimTranscript || 'Waiting for voice hardware...'}"
+                    </p>
+                  </div>
+                ) : latestASpoken ? (
+                  <div className="space-y-3">
+                    <p className="text-slate-800 text-lg md:text-xl font-medium leading-relaxed max-w-md mx-auto">
+                      "{latestASpoken}"
+                    </p>
+                    <div className="flex justify-center">
                       <button
-                        onClick={() => speakText(msg.translatedText, msg.translatedLanguage, `${msg.id}-trans`, onStartSpeech, onEndSpeech)}
-                        className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                          currentlyPlayingAudio === `${msg.id}-trans` 
-                            ? 'bg-red-500 text-white animate-pulse' 
-                            : isA ? 'hover:bg-slate-100 text-slate-400' : 'hover:bg-white/10 text-slate-200'
-                        }`}
+                        onClick={() => speakText(latestASpoken, userALangObj.code, 'speak-a', () => {}, () => {})}
+                        className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg transition-colors"
+                        title="Pronounce again"
                       >
-                        <Volume2 className="w-3.5 h-3.5" />
+                        <Volume2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
+                ) : (
+                  <p className="text-slate-400 text-lg md:text-xl font-medium tracking-tight">
+                    Tap mic and start speaking...
+                  </p>
+                )}
+              </div>
+
+              {/* Bottom Quick-Samples / Microphone Button inside Card */}
+              <div id="speaker-a-footer-tools" className="mt-4 pt-4 border-t border-slate-50 flex flex-col items-center">
+                
+                {/* Samples quick-tap chips */}
+                <div className="w-full mb-4">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold text-center tracking-wider mb-2">Fast Samples</p>
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {userALangObj.samples.slice(0, 3).map((s, idx) => (
+                      <button
+                        key={`sample-a-${idx}`}
+                        onClick={() => handleSampleClick('user-a', s)}
+                        className="text-[10px] bg-slate-50 hover:bg-amber-50 text-slate-600 border border-slate-200 hover:border-saffron rounded-full px-2.5 py-1 text-left line-clamp-1 transition-all"
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Main Mic trigger */}
+                <div id="speaker-a-mic-trigger" className="relative flex justify-center mt-1">
+                  {isRecognizing && activeMicUser === 'user-a' && (
+                    <div className="absolute -inset-2 rounded-full bg-saffron/20 animate-ripple"></div>
+                  )}
+                  <button
+                    id="speaker-a-mic-btn"
+                    type="button"
+                    onClick={() => {
+                      if (isRecognizing && activeMicUser === 'user-a') stopRecordingHand();
+                      else startRecording('user-a', userALangObj.code);
+                    }}
+                    className={`w-14 h-14 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-sm ${
+                      isRecognizing && activeMicUser === 'user-a'
+                        ? 'bg-red-500 text-white animate-bounce'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900 border border-slate-200/50'
+                    }`}
+                  >
+                    <Mic className="w-6 h-6" />
+                  </button>
                 </div>
               </div>
-            );
-          })}
-
-          {/* Listening State */}
-          {isRecognizing && interimTranscript && (
-            <div className={`flex flex-col max-w-[80%] ${activeMicUser === 'user-a' ? 'mr-auto' : 'ml-auto items-end'} animate-pulse`}>
-              <div className="p-3 bg-white border border-[#FF9933]/50 text-slate-800 text-xs rounded-2xl font-mono shadow-xs">
-                🎙️ Listening: "{interimTranscript}"
-              </div>
-            </div>
-          )}
-
-          <div ref={chatEndRef} />
-        </div>
-
-        {/* Action controls below panels */}
-        <div className="grid grid-cols-1 md:grid-cols-2 border-t border-slate-200 bg-white">
-          
-          {/* Saffron block (User A) */}
-          <div className="p-5 border-r border-slate-100 flex flex-col justify-between hover:bg-slate-50/20">
-            <div className="flex items-center justify-between mb-3">
-              <span className="inline-flex items-center gap-2 px-3 py-1 bg-[#FF9933]/15 text-[#FF9933] rounded-full text-xs font-black uppercase">
-                <span>Speaker A</span>
-                <span>&bull;</span>
-                <span>{userALangObj.name}</span>
-              </span>
             </div>
 
-            <div className="mb-4">
-              <span className="text-[9px] uppercase font-black text-gray-400 block mb-1.5">Quick speak taps:</span>
-              <div className="flex flex-wrap gap-1.5">
-                {userALangObj.samples.slice(0, 2).map((s, idx) => (
-                  <button
-                    key={`quick-a-${idx}`}
-                    onClick={() => handleQuickTap(s, 'user-a')}
-                    className="text-[10px] bg-[#F7F4EF]/45 border border-slate-200 hover:border-[#FF9933] px-2.5 py-1 text-slate-700 rounded-lg font-bold transition duration-150 cursor-pointer text-left"
-                  >
-                    "{s}"
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <form onSubmit={handleManualSubmitA} className="flex gap-2 items-center">
-              <div className="relative">
-                {isRecognizing && activeMicUser === 'user-a' && (
-                  <div className="absolute -inset-1 rounded-full bg-[#FF9933]/20 animate-ripple"></div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (isRecognizing && activeMicUser === 'user-a') stopRecordingHand();
-                    else startRecording('user-a', userALangObj.code);
-                  }}
-                  className={`w-11 h-11 flex items-center justify-center rounded-full shadow-sm cursor-pointer transition-all duration-300 ${
-                    isRecognizing && activeMicUser === 'user-a' ? 'bg-red-500 text-white animate-bounce' : 'bg-[#FF9933] text-white hover:opacity-90'
-                  }`}
+            {/* COLUMN 2: SPEAKER B */}
+            <div id="speaker-b-card" className="bg-white border border-slate-200/60 rounded-3xl p-6 shadow-xs flex flex-col justify-between min-h-[380px] transition-all relative overflow-hidden">
+              
+              {/* Header inside Speaker B Card */}
+              <div id="speaker-b-header" className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
+                <div id="speaker-b-title-group" className="flex items-center gap-3">
+                  <div id="speaker-b-avatar" className="w-10 h-10 bg-[#1B8A5A] rounded-full flex items-center justify-center text-white font-black text-sm shadow-xs">
+                    B
+                  </div>
+                  <span id="speaker-b-label" className="font-bold text-slate-800 text-base">Speaker B</span>
+                </div>
+                
+                {/* Language Picker Dropdown */}
+                <select
+                  id="speaker-b-lang"
+                  value={userBLanguage}
+                  onChange={(e) => setUserBLanguage(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 text-slate-800 font-bold rounded-xl px-3 py-1.5 text-xs focus:ring-1 focus:ring-slate-400 focus:outline-none"
                 >
-                  <Mic className="w-5 h-5" />
-                </button>
+                  {INDIAN_LANGUAGES.map(lang => (
+                    <option key={`live-select-b-${lang.code}`} value={lang.code}>
+                      {lang.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <input
-                type="text"
-                value={manualInputUserA}
-                onChange={(e) => setManualInputUserA(e.target.value)}
-                placeholder={`Type in ${userALangObj.name}...`}
-                className="flex-1 bg-[#F7F4EF]/30 border border-slate-200 text-slate-800 text-xs px-3 py-2.5 rounded-xl font-bold focus:ring-1 focus:ring-[#FF9933] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!manualInputUserA.trim()}
-                className="p-2.5 bg-[#000080] hover:opacity-95 disabled:opacity-40 text-white rounded-xl cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
+              {/* Spoken content/status Area inside Card */}
+              <div id="speaker-b-content-box" className="flex-1 flex flex-col justify-center py-6 text-center">
+                {isRecognizing && activeMicUser === 'user-b' ? (
+                  <div className="space-y-2">
+                    <p className="text-[#1B8A5A] font-bold text-xl animate-pulse">Speak now...</p>
+                    <p className="text-slate-500 font-mono text-sm max-w-sm mx-auto italic">
+                      "{interimTranscript || 'Waiting for voice hardware...'}"
+                    </p>
+                  </div>
+                ) : latestBSpoken ? (
+                  <div className="space-y-3">
+                    <p className="text-slate-800 text-lg md:text-xl font-medium leading-relaxed max-w-md mx-auto">
+                      "{latestBSpoken}"
+                    </p>
+                    <div className="flex justify-center">
+                      <button
+                        onClick={() => speakText(latestBSpoken, userBLangObj.code, 'speak-b', () => {}, () => {})}
+                        className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-500 rounded-lg transition-colors"
+                        title="Pronounce again"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-slate-350 text-lg md:text-xl font-medium tracking-tight">
+                    Awaiting translation...
+                  </p>
+                )}
+              </div>
+
+              {/* Bottom Quick-Samples / Microphone Button inside Card */}
+              <div id="speaker-b-footer-tools" className="mt-4 pt-4 border-t border-slate-50 flex flex-col items-center">
+                
+                {/* Samples quick-tap chips */}
+                <div className="w-full mb-4">
+                  <p className="text-[10px] text-slate-400 uppercase font-bold text-center tracking-wider mb-2">Fast Samples</p>
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {userBLangObj.samples.slice(0, 3).map((s, idx) => (
+                      <button
+                        key={`sample-b-${idx}`}
+                        onClick={() => handleSampleClick('user-b', s)}
+                        className="text-[10px] bg-slate-50 hover:bg-emerald-50 text-slate-600 border border-slate-200 hover:border-[#1B8A5A] rounded-full px-2.5 py-1 text-left line-clamp-1 transition-all"
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Main Mic trigger */}
+                <div id="speaker-b-mic-trigger" className="relative flex justify-center mt-1">
+                  {isRecognizing && activeMicUser === 'user-b' && (
+                    <div className="absolute -inset-2 rounded-full bg-emerald-500/20 animate-ripple"></div>
+                  )}
+                  <button
+                    id="speaker-b-mic-btn"
+                    type="button"
+                    onClick={() => {
+                      if (isRecognizing && activeMicUser === 'user-b') stopRecordingHand();
+                      else startRecording('user-b', userBLangObj.code);
+                    }}
+                    className={`w-14 h-14 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-sm ${
+                      isRecognizing && activeMicUser === 'user-b'
+                        ? 'bg-red-500 text-white animate-bounce'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900 border border-slate-100'
+                    }`}
+                  >
+                    <Mic className="w-6 h-6" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
           </div>
 
-          {/* Green block (User B) */}
-          <div className="p-5 flex flex-col justify-between hover:bg-slate-50/20">
-            <div className="flex items-center justify-between mb-3">
-              <span className="inline-flex items-center gap-2 px-3 py-1 bg-[#138808]/15 text-[#138808] rounded-full text-xs font-black uppercase">
-                <span>Speaker B</span>
-                <span>&bull;</span>
-                <span>{userBLangObj.name}</span>
-              </span>
-            </div>
-
-            <div className="mb-4">
-              <span className="text-[9px] uppercase font-black text-gray-400 block mb-1.5">Quick speak taps:</span>
-              <div className="flex flex-wrap gap-1.5">
-                {userBLangObj.samples.slice(0, 2).map((s, idx) => (
-                  <button
-                    key={`quick-b-${idx}`}
-                    onClick={() => handleQuickTap(s, 'user-b')}
-                    className="text-[10px] bg-[#F7F4EF]/45 border border-slate-200 hover:border-[#138808] px-2.5 py-1 text-slate-700 rounded-lg font-bold transition duration-150 cursor-pointer text-left"
-                  >
-                    "{s}"
-                  </button>
-                ))}
+          {/* Dialog Log / Stream chronological feed at bottom */}
+          <div id="live-dialog-log-container" className="bg-white border border-slate-200/50 rounded-2xl p-5 shadow-xs">
+            <div id="live-log-header" className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                <span className="text-xs font-black text-slate-600 uppercase tracking-widest">Chronological Dialogue Feed</span>
               </div>
-            </div>
-
-            <form onSubmit={handleManualSubmitB} className="flex gap-2 items-center">
-              <div className="relative">
-                {isRecognizing && activeMicUser === 'user-b' && (
-                  <div className="absolute -inset-1 rounded-full bg-[#138808]/20 animate-ripple"></div>
-                )}
+              <div className="flex items-center gap-2">
                 <button
-                  type="button"
-                  onClick={() => {
-                    if (isRecognizing && activeMicUser === 'user-b') stopRecordingHand();
-                    else startRecording('user-b', userBLangObj.code);
-                  }}
-                  className={`w-11 h-11 flex items-center justify-center rounded-full shadow-sm cursor-pointer transition-all duration-300 ${
-                    isRecognizing && activeMicUser === 'user-b' ? 'bg-red-500 text-white animate-bounce' : 'bg-[#138808] text-white hover:opacity-90'
-                  }`}
+                  id="swap-users-btn"
+                  onClick={handleSwapAll}
+                  className="p-1 px-2.5 bg-slate-100 text-slate-600 hover:color-slate-900 hover:bg-slate-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                  title="Swap languages setup"
                 >
-                  <Mic className="w-5 h-5" />
+                  <ArrowLeftRight className="w-3 h-3" />
+                  Swap roles
                 </button>
+                {duoMessages.length > 0 && (
+                  <button
+                    id="clear-log-btn"
+                    onClick={handleClearLog}
+                    className="p-1 px-2.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Clear Log
+                  </button>
+                )}
               </div>
+            </div>
 
-              <input
-                type="text"
-                value={manualInputUserB}
-                onChange={(e) => setManualInputUserB(e.target.value)}
-                placeholder={`Type in ${userBLangObj.name}...`}
-                className="flex-1 bg-[#F7F4EF]/30 border border-slate-200 text-slate-800 text-xs px-3 py-2.5 rounded-xl font-bold focus:ring-1 focus:ring-[#138808] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!manualInputUserB.trim()}
-                className="p-2.5 bg-[#000080] hover:opacity-95 disabled:opacity-40 text-white rounded-xl cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
+            {duoMessages.length === 0 ? (
+              <div className="text-center py-6 text-slate-400 text-sm italic">
+                Logs of spoken conversation fragments will list here...
+              </div>
+            ) : (
+              <div id="live-messages-scroll" className="space-y-4 max-h-[250px] overflow-y-auto pr-2">
+                {duoMessages.map((msg) => {
+                  const isA = msg.sender === 'user-a';
+                  return (
+                    <div
+                      key={msg.id}
+                      id={`chat-bubble-${msg.id}`}
+                      className={`flex flex-col max-w-[85%] ${isA ? 'mr-auto items-start' : 'ml-auto items-end animate-fade-in'}`}
+                    >
+                      <span className="text-[10px] text-slate-400 font-bold uppercase mb-1 px-1.5 tracking-wider">
+                        {isA ? `Speaker A (${userALangObj.name})` : `Speaker B (${userBLangObj.name})`} &bull; {new Date(msg.timestamp).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'})}
+                      </span>
+                      
+                      <div className={`p-3.5 rounded-2xl border text-sm leading-relaxed ${
+                        isA 
+                          ? 'bg-slate-50 border-slate-200/70 text-slate-800 rounded-tl-none' 
+                          : 'bg-emerald-50 border-emerald-100 text-emerald-950 rounded-tr-none'
+                      }`}>
+                        <div className="flex justify-between items-start gap-4 mb-1">
+                          <p className="font-semibold italic">
+                            "{msg.originalText}"
+                          </p>
+                          <button
+                            onClick={() => speakText(msg.originalText, msg.originalLanguage, msg.id, onStartSpeech, onEndSpeech)}
+                            className={`p-1 rounded-md transition-colors cursor-pointer ${
+                              currentlyPlayingAudio === msg.id 
+                                ? 'bg-red-500 text-white animate-pulse' 
+                                : 'hover:bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="mt-2 pt-2 border-t border-slate-200/50 flex justify-between items-start gap-3 text-slate-500 font-medium text-xs">
+                          <p>
+                            <span className="font-extrabold text-[9px] uppercase text-slate-400 tracking-wider mr-1.5">Translated:</span>
+                            {msg.translatedText}
+                          </p>
+                          <button
+                            onClick={() => speakText(msg.translatedText, msg.translatedLanguage, `${msg.id}-trans`, onStartSpeech, onEndSpeech)}
+                            className={`p-1 rounded-md transition-colors cursor-pointer ${
+                              currentlyPlayingAudio === `${msg.id}-trans` 
+                                ? 'bg-red-500 text-white animate-pulse' 
+                                : 'hover:bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            <Volume2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div ref={chatEndRef} />
+              </div>
+            )}
           </div>
-
         </div>
-
-      </div>
-
+      )}
     </div>
   );
 }
