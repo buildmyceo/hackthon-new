@@ -1,0 +1,10 @@
+{
+  "name": "Bharat Bridge",
+  "description": "A smart voice-to-voice communication bridge connecting 5 major Indian languages (Hindi, Bengali, Telugu, Tamil, Marathi) with real-time translation and automated live audio converter.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
